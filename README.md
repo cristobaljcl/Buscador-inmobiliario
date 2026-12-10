@@ -19,7 +19,7 @@ Zonas configuradas por defecto (en [config.yaml](config.yaml)):
 | Pontevedra | Vacacional | Sanxenxo, Vigo, Pontevedra, O Grove, Baiona |
 | A Coruña | Vacacional | A Coruña, Santiago, Ferrol |
 
-Presupuesto máximo: 250.000 €. Todo es editable en `config.yaml`.
+Presupuesto máximo: 350.000 € en Madrid (larga duración, sin Villaverde, Carabanchel, Vallecas, San Cristóbal ni Santa Eugenia) y 250.000 € en las zonas vacacionales. Todo es editable en `config.yaml`.
 
 Además hay una búsqueda de vivienda propia, la estrategia **Jubilación gallinos**: todas las viviendas de **Boadilla del Monte** hasta 300.000 €, en cualquier estado. No entra en el informe de inversión. Cada día a las 7:00 se envía un email aparte a nati.seijas@gmail.com con todas las ofertas vigentes y las novedades destacadas. En el panel se ve eligiendo esa estrategia en el filtro. Cualquier zona puede tener su propio email añadiendo `informe: {destinatario, titulo}` en `config.yaml`.
 

@@ -49,6 +49,9 @@ def normalize(text: str) -> str:
 def excluded_area(l: dict, z: dict) -> bool:
     """Fuera de la zona: barrio en la lista negra, o no menciona ningún término de 'exigir_ubicacion'."""
     text = normalize(f"{l.get('location') or ''} {l.get('title') or ''}")
+    # Calles que se llaman como un barrio excluido (p. ej. Raimundo Fernández Villaverde, en Tetuán) no cuentan
+    for phrase in z.get("excluir_barrios_excepto", []):
+        text = text.replace(normalize(phrase), " ")
     if any(normalize(b) in text for b in z.get("excluir_barrios", [])):
         return True
     required = z.get("exigir_ubicacion")
