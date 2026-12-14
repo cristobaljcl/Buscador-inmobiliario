@@ -69,7 +69,8 @@
   /* ---- mapa (Leaflet se descarga solo al abrirlo) ---- */
   .mapbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px;
             background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
-  .mapbar .btn { padding: 6px 12px; }
+  .mapbar .btn { padding: 6px 12px; flex: 0 0 auto; }
+  .btn:disabled { opacity: .6; cursor: default; }
   #map { position: relative; z-index: 0; /* que las capas de Leaflet no tapen la cabecera fija */
          height: 0; border-radius: 10px; overflow: hidden; margin-bottom: 0; border: 1px solid transparent; transition: height .25s; }
   #map.open { height: min(60vh, 520px); margin-bottom: 12px; border-color: var(--line); }
@@ -122,6 +123,10 @@
   </header>
   <main>
     <div class="mapbar">
+      <span class="muted" id="refreshInfo"></span>
+      <button class="btn" id="refreshBtn" type="button">🔄 Actualizar datos y precios</button>
+    </div>
+    <div class="mapbar">
       <span class="muted" id="mapInfo">Mapa de los anuncios filtrados</span>
       <button class="btn" id="mapBtn" type="button">🗺️ Ver mapa</button>
     </div>
@@ -169,6 +174,7 @@ async function decrypt(enc, password) {
 async function unlock(pw) {
   const enc = await (await fetch("data.enc.json?t=" + Date.now())).json();
   DATA = await decrypt(enc, pw);
+  ENC_IV = enc.iv;  // cambia en cada publicación: sirve para saber cuándo hay datos nuevos
   $("#login").hidden = true; $("#app").hidden = false;
   init();
 }
@@ -183,6 +189,101 @@ $("#loginForm").addEventListener("submit", async (e) => {
 (async () => { let pw = null; try { pw = localStorage.getItem("radar-pw"); } catch {}
   if (pw) try { await unlock(pw); } catch { try { localStorage.removeItem("radar-pw"); } catch {} } })();
 
+// ---- botón "Actualizar datos y precios": lanza el radar en GitHub Actions ----
+// Necesita una clave de GitHub (fine-grained, permiso Actions: lectura y escritura sobre este repositorio).
+// Se pide la primera vez y se guarda solo en este dispositivo; no viaja en los datos del panel.
+let ENC_IV = null;
+const REPO = location.hostname.endsWith(".github.io")
+  ? `${location.hostname.split(".")[0]}/${location.pathname.split("/")[1]}` : "cristobaljcl/Buscador-inmobiliario";
+const GH = `https://api.github.com/repos/${REPO}/actions/workflows/radar.yml`;
+const getLS = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const setLS = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} };
+const refreshInfo = (html) => { $("#refreshInfo").innerHTML = html; };
+let refreshTimer = null;
+
+function ghToken(ask) {
+  let t = getLS("radar-gh-token");
+  if (!t && ask) {
+    t = (prompt("Para actualizar desde el panel hace falta tu clave de GitHub (solo la primera vez; " +
+                "se guarda únicamente en este dispositivo).\n\nPega la clave:") || "").trim();
+    if (t) setLS("radar-gh-token", t);
+  }
+  return t || null;
+}
+async function gh(path, opts = {}) {
+  const r = await fetch(GH + path, { ...opts, headers: { Authorization: "Bearer " + ghToken(false),
+                                                          Accept: "application/vnd.github+json" } });
+  if ([401, 403, 404].includes(r.status)) { setLS("radar-gh-token", null); throw new Error("clave"); }
+  if (!r.ok) throw new Error("error " + r.status);
+  return r.status === 204 ? null : r.json();
+}
+function initRefresh() {
+  refreshInfo(`Datos del ${esc(DATA.meta.generado)}. La actualización tarda unos 20–30 min.`);
+  $("#refreshBtn").addEventListener("click", requestRefresh);
+  let asked = null; try { asked = JSON.parse(getLS("radar-refresh")); } catch {}
+  if (asked && Date.now() - asked.t < 6 * 3600e3 && ghToken(false)) watchRefresh(asked);  // seguir una ya pedida
+}
+async function requestRefresh() {
+  const btn = $("#refreshBtn");
+  if (btn.dataset.ready) return location.reload();  // "Ver datos nuevos"
+  if (!ghToken(true)) return;
+  btn.disabled = true;
+  try {
+    await gh("/dispatches", { method: "POST", body: JSON.stringify({ ref: "main", inputs: { modo: "actualizar" } }) });
+    const asked = { t: Date.now(), iv: ENC_IV };
+    setLS("radar-refresh", JSON.stringify(asked));
+    watchRefresh(asked);
+  } catch (e) {
+    btn.disabled = false;
+    refreshInfo(e.message === "clave"
+      ? "⚠️ GitHub no acepta la clave (no es válida, ha caducado o le falta el permiso <i>Actions</i>). Pulsa de nuevo para poner otra."
+      : `⚠️ No se pudo pedir la actualización (${esc(e.message)}). Inténtalo de nuevo en un rato.`);
+  }
+}
+function watchRefresh(asked) {
+  const btn = $("#refreshBtn");
+  btn.disabled = true;
+  clearInterval(refreshTimer);
+  let waitingPages = false;
+  const tick = async () => {
+    try {
+      if (waitingPages) {  // el radar terminó: GitHub Pages tarda un par de minutos en publicar el panel nuevo
+        const enc = await (await fetch("data.enc.json?t=" + Date.now())).json();
+        if (enc.iv !== asked.iv) {
+          clearInterval(refreshTimer); setLS("radar-refresh", null);
+          if (enc.iv === ENC_IV) {  // la página ya muestra los datos nuevos (se recargó mientras tanto)
+            btn.disabled = false;
+            return refreshInfo(`✅ Datos del ${esc(DATA.meta.generado)}, recién actualizados.`);
+          }
+          refreshInfo("✅ Datos y precios actualizados.");
+          btn.textContent = "⬇️ Ver datos nuevos"; btn.dataset.ready = "1"; btn.disabled = false;
+        }
+        return;
+      }
+      const runs = (await gh("/runs?event=workflow_dispatch&per_page=5")).workflow_runs || [];
+      const run = runs.find(r => Date.parse(r.created_at) >= asked.t - 120e3);
+      if (!run) return refreshInfo("⏳ Actualización pedida; esperando a que GitHub la arranque…");
+      if (run.status !== "completed") {
+        return refreshInfo(run.status === "in_progress"
+          ? "⏳ Buscando anuncios y recalculando precios (unos 20–30 min). Puedes cerrar el panel."
+          : "⏳ En cola: hay otra ejecución del radar en marcha; empezará cuando termine.");
+      }
+      if (run.conclusion === "success") {
+        waitingPages = true;
+        refreshInfo("⏳ Búsqueda terminada; publicando el panel (1–2 min)…");
+      } else {
+        clearInterval(refreshTimer); setLS("radar-refresh", null); btn.disabled = false;
+        refreshInfo(`⚠️ La actualización ha fallado. <a href="${esc(run.html_url)}" target="_blank" rel="noopener">Ver detalle</a>`);
+      }
+    } catch (e) {
+      if (e.message === "clave") { clearInterval(refreshTimer); btn.disabled = false;
+        refreshInfo("⚠️ GitHub no acepta la clave. Pulsa de nuevo para poner otra."); }
+    }
+  };
+  tick();
+  refreshTimer = setInterval(tick, 20000);
+}
+
 // ---- listado ---------------------------------------------------------------
 function init() {
   $("#gen").textContent = "actualizado " + DATA.meta.generado;
@@ -195,6 +296,7 @@ function init() {
   for (const id of ["#q", "#fZone", "#fStrat", "#fState", "#sort", "#fScore", "#fPrice", "#fNew", "#fFav"])
     $(id).addEventListener("input", () => render());
   $("#mapBtn").addEventListener("click", toggleMap);
+  initRefresh();
   $("#more").addEventListener("click", () => { SHOWN += PAGE; render(false); });
   render();
 }

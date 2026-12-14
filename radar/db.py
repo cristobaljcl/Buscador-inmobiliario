@@ -49,6 +49,10 @@ CREATE TABLE IF NOT EXISTS api_usage (
     month TEXT PRIMARY KEY,
     requests INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS pending (  -- novedades y bajadas vistas desde el último email (actualizaciones manuales)
+    listing_id TEXT PRIMARY KEY,
+    status TEXT NOT NULL            -- 'new' o 'drop'
+);
 CREATE TABLE IF NOT EXISTS geocache (
     query TEXT PRIMARY KEY,         -- dirección consultada a Nominatim
     lat REAL,                       -- NULL si no se encontró
@@ -142,6 +146,7 @@ class DB:
         self.conn.execute("DELETE FROM price_history WHERE listing_id IN (SELECT id FROM listings WHERE last_seen < ?)",
                           (since,))
         removed = self.conn.execute("DELETE FROM listings WHERE last_seen < ?", (since,)).rowcount
+        self.conn.execute("DELETE FROM pending WHERE listing_id NOT IN (SELECT id FROM listings)")
         self.conn.execute("DELETE FROM rent_samples WHERE seen < ?", (rent_since,))
         self.conn.commit()
         self.conn.execute("VACUUM")
@@ -154,6 +159,21 @@ class DB:
 
     def mark_sent(self, day: str, sent_at: str, stats: dict):
         self.conn.execute("INSERT OR REPLACE INTO runs VALUES (?,?,?)", (day, sent_at, json.dumps(stats)))
+
+    # ---- novedades pendientes de enviar -------------------------------------
+    # Una actualización manual (botón del panel) ve los pisos nuevos antes que el email del día siguiente; se
+    # guardan aquí para que ese email los siga mostrando como novedad o bajada. Se vacía al enviar el informe.
+    def add_pending(self, statuses: dict[str, str]):
+        self.conn.executemany(
+            """INSERT INTO pending VALUES (?, ?) ON CONFLICT(listing_id) DO UPDATE
+               SET status = CASE WHEN pending.status = 'new' THEN 'new' ELSE excluded.status END""",
+            [(i, s) for i, s in statuses.items() if s in ("new", "drop")])
+
+    def pending_statuses(self) -> dict[str, str]:
+        return {r["listing_id"]: r["status"] for r in self.conn.execute("SELECT listing_id, status FROM pending")}
+
+    def clear_pending(self):
+        self.conn.execute("DELETE FROM pending")
 
     def is_first_run(self) -> bool:
         return self.conn.execute("SELECT COUNT(*) FROM runs WHERE sent_at IS NOT NULL").fetchone()[0] == 0

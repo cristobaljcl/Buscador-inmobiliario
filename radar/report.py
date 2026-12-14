@@ -160,7 +160,7 @@ def _home_card(l: dict) -> str:
 def _home_row(l: dict, today: str) -> str:
     v = l["valuation"]
     tags = []
-    if l["first_seen"] == today:
+    if l.get("_status") == "new":  # nuevo desde el último email
         tags.append(("NUEVO", "#eef2ff", "#3949ab"))
     if v["bajadas_pct"]:
         tags.append((f"−{v['bajadas_pct'][0]}%", "#e6f4ec", GREEN))
@@ -184,7 +184,7 @@ def build_family_email(day_label: str, title: str, area: str, max_price: int, li
     """Viviendas vigentes de la zona con las novedades del día destacadas. Con list_all=False (zonas con miles
     de anuncios) solo se envían novedades y bajadas, para que Gmail no recorte el mensaje."""
     max_cards = 30  # el resto de novedades va en filas compactas
-    new = [l for l in listings if l["first_seen"] == today]
+    new = [l for l in listings if l.get("_status") == "new"]  # desde el último email, no solo de hoy
     drops = [l for l in listings if l.get("_status") == "drop" and l["valuation"]["bajadas_pct"] and l not in new]
     first_time = bool(listings) and len(new) == len(listings)
     subject = (f"{icon} {title} {day_label} — "

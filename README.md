@@ -64,8 +64,20 @@ Idealista bloquea la lectura automática de su web, así que usamos sus **alerta
 
 Además, solicita acceso a la API oficial en <https://developers.idealista.com>. Es gratis con cuota limitada. Cuando te lo concedan, añade los dos secretos y el radar la usará automáticamente.
 
-### 6. Primera ejecución
-**Actions → Radar inmobiliario diario → Run workflow**. En 5-10 minutos recibirás el primer email.
+### 6. Botón "Actualizar datos y precios" del panel (opcional)
+El botón vuelve a buscar anuncios y precios en ese momento y actualiza el panel en unos 20–30 minutos. No reenvía los emails. Solo envía el del día si aún no ha salido y ya son las 7:00, por ejemplo cuando GitHub retrasa la ejecución diaria. Los pisos nuevos o rebajados que encuentre siguen saliendo como novedad en el email siguiente.
+La primera vez, en cada dispositivo, pide una clave de GitHub. La clave se guarda solo en ese dispositivo y no va dentro de los datos del panel. Para crearla:
+1. Ve a GitHub → **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+2. En **Repository access**, elige *Only select repositories* y marca este repositorio.
+3. En **Permissions → Repository permissions → Actions**, elige *Read and write*. No hace falta ningún otro permiso.
+4. Elige una caducidad, por ejemplo 1 año. Cuando caduque, el panel avisará y pedirá una nueva.
+
+### 7. Primera ejecución
+**Actions → Radar inmobiliario diario → Run workflow**. Hay dos modos:
+- `actualizar` (por defecto) es lo mismo que el botón del panel.
+- `enviar_ya` busca y envía los emails en el momento, aunque ya se hayan enviado hoy.
+
+La primera vez usa `enviar_ya`. En 5-10 minutos recibirás el primer email.
 La primera vez crea la base de datos, y el TOP muestra lo mejor publicado actualmente.
 Desde el día siguiente, solo verás **novedades y bajadas de precio**.
 

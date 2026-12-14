@@ -6,6 +6,7 @@ Uso:
     python -m radar.main --force --no-email   # sin enviar correo (guarda out/informe.html)
 """
 import argparse
+import json
 import logging
 import os
 import re
@@ -232,8 +233,9 @@ def run(args):
     today = now.date().isoformat()
     db = DB(ROOT / "data" / "radar.db")
 
-    # Se arranca a las 2:07 para tener la búsqueda hecha y el email se retiene hasta la hora de envío
-    if not args.force and ((now.hour, now.minute) < START or db.already_sent(today)):
+    # Se arranca a las 2:07 para tener la búsqueda hecha y el email se retiene hasta la hora de envío.
+    # --actualizar (botón del panel) busca siempre, pero solo envía si el email de hoy está pendiente y ya es la hora.
+    if not args.force and not args.actualizar and ((now.hour, now.minute) < START or db.already_sent(today)):
         log.info("Fuera de horario o informe ya enviado hoy (%s %02d:%02d). Nada que hacer.", today, now.hour, now.minute)
         db.close()
         return
@@ -241,6 +243,9 @@ def run(args):
     first_run = db.is_first_run()
     errors: list[str] = []
     statuses = {} if args.sin_scraping else collect(cfg, db, today, errors)
+    # Novedades y bajadas desde el último email, aunque las viera una actualización manual anterior
+    db.add_pending(statuses)
+    statuses.update(db.pending_statuses())
     db.conn.commit()
 
     zones = {z["id"]: z for z in cfg["zonas"]}
@@ -256,7 +261,13 @@ def run(args):
     for l in active:
         z = zones[l["zone"]]
         l["zone_name"] = z["nombre"]
+        try:
+            previous_ai = (json.loads(l.get("valuation") or "null") or {}).get("ia")
+        except (ValueError, AttributeError):
+            previous_ai = None
         l["valuation"] = valuate(l, z, cfg, rent_models[l["zone"]], sale_models[l["zone"]], db.price_history(l["id"]))
+        if previous_ai:  # el análisis de IA se conserva aunque el piso ya no esté en el TOP del día
+            l["valuation"]["ia"] = previous_ai
         l["_status"] = statuses.get(l["id"], "seen")
         db.set_valuation(l["id"], l["valuation"])
 
@@ -278,9 +289,15 @@ def run(args):
         province_tops[province].append(l)
     province_tops = {province: listings[:10] for province, listings in province_tops.items()}
 
-    # ---- análisis IA -----------------------------------------------------------
+    # Una actualización manual solo envía el email si el de hoy está pendiente y ya ha pasado la hora de envío
+    # (p. ej. si GitHub retrasó la ejecución diaria); si no, solo actualiza datos y panel.
+    send_at = now.replace(hour=SEND_AT[0], minute=SEND_AT[1], second=0, microsecond=0)
+    skip_email = args.no_email or (args.actualizar and not args.force
+                                   and (datetime.now(TZ) < send_at or db.already_sent(today)))
+
+    # ---- análisis IA (solo si se va a enviar el informe) -------------------------
     analyses = {}
-    if cfg["ia"]["activada"]:
+    if cfg["ia"]["activada"] and not skip_email:
         analyses = ai.analyze(top[:cfg["ia"]["analizar_top"]], cfg["ia"]["modelo"])
         for l in top:
             if l["id"] in analyses:
@@ -324,8 +341,7 @@ def run(args):
         errors.append("SITE_PASSWORD no configurada: no se ha actualizado el panel web.")
 
     # ---- email -------------------------------------------------------------------
-    send_at = now.replace(hour=SEND_AT[0], minute=SEND_AT[1], second=0, microsecond=0)
-    if not args.force and not args.no_email and datetime.now(TZ) < send_at:
+    if not args.force and not skip_email and datetime.now(TZ) < send_at:
         wait = (send_at - datetime.now(TZ)).total_seconds()
         log.info("Búsqueda terminada; se espera %d min para enviar a las %02d:%02d", wait // 60, *SEND_AT)
         time.sleep(wait)
@@ -354,8 +370,8 @@ def run(args):
     send_failed = False
     for filename, to, cc, subject, html in emails:
         (out / filename).write_text(html, encoding="utf-8")
-        if args.no_email or not (gmail_user and gmail_pw):
-            log.info("Email no enviado (sin credenciales o --no-email). Informe en out/%s", filename)
+        if skip_email or not (gmail_user and gmail_pw):
+            log.info("Email no enviado (sin credenciales, --no-email o ya enviado hoy). Informe en out/%s", filename)
             continue
         try:
             mailer.send(gmail_user, gmail_pw, to, subject, html, cc)
@@ -368,6 +384,7 @@ def run(args):
     stats = {"activos": len(listings), "top": len(top), "bajadas": len(drops), "errores": errors}
     if sent:
         db.mark_sent(today, now.isoformat(), stats)
+        db.clear_pending()  # las novedades ya han salido en el email
     db.conn.commit()
     pruned = db.prune(today)
     if pruned:
@@ -383,6 +400,8 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--force", action="store_true", help="ignorar la hora y el envío previo")
     p.add_argument("--no-email", action="store_true", help="no enviar el correo")
+    p.add_argument("--actualizar", action="store_true",
+                   help="buscar ya y actualizar el panel; el email solo si el de hoy está pendiente y es la hora")
     p.add_argument("--sin-scraping", action="store_true", help="recalcular con los datos ya guardados")
     run(p.parse_args())
 

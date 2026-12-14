@@ -10,10 +10,13 @@ on:
     - cron: "0 6 * * *"
   workflow_dispatch:
     inputs:
-      force:
-        description: "Ejecutar ya (ignorar hora y envío previo)"
-        type: boolean
-        default: true
+      modo:
+        description: "actualizar = datos y panel (el email solo si el de hoy está pendiente y ya son las 7:00); enviar_ya = buscar y enviar los emails ahora, aunque ya se hayan enviado hoy"
+        type: choice
+        default: actualizar
+        options: [actualizar, enviar_ya]
+
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('Radar ({0})', inputs.modo) || 'Radar diario' }}
 
 permissions:
   contents: write
@@ -54,8 +57,10 @@ jobs:
           IDEALISTA_API_KEY: ${{ secrets.IDEALISTA_API_KEY }}
           IDEALISTA_API_SECRET: ${{ secrets.IDEALISTA_API_SECRET }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.force }}" = "true" ]; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.modo }}" = "enviar_ya" ]; then
             python -m radar.main --force
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            python -m radar.main --actualizar   # botón "Actualizar" del panel
           else
             python -m radar.main
           fi
